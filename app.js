@@ -12,6 +12,9 @@
     currentWord: document.getElementById("currentWord"),
     message: document.getElementById("message"),
     answers: document.getElementById("answers"),
+    bgAudio: document.getElementById("bgAudio"),
+    correctAudio: document.getElementById("correctAudio"),
+    longestAudio: document.getElementById("longestAudio"),
     timer: document.getElementById("timer"),
     foundCount: document.getElementById("foundCount"),
     puzzlesDone: document.getElementById("puzzlesDone"),
@@ -51,6 +54,7 @@
     selected: [],
     startedAt: 0,
     timerId: 0,
+    started: false,
     revealed: false,
     stats: loadStats()
   };
@@ -566,6 +570,7 @@
     state.hints = new Set();
     state.selected = [];
     state.startedAt = Date.now();
+    state.started = true;
     state.revealed = false;
     clearInterval(state.timerId);
     state.timerId = window.setInterval(updateTimer, 500);
@@ -577,8 +582,30 @@
     setMessage("Tap letters, then press Enter");
   }
 
+  function resetToIdle() {
+    clearInterval(state.timerId);
+    state.timerId = 0;
+    state.started = false;
+    state.puzzle = null;
+    state.found = new Set();
+    state.bonusFound = new Set();
+    state.hints = new Set();
+    state.hintCredits = 0;
+    state.selected = [];
+    els.wheel.replaceChildren();
+    els.answers.replaceChildren();
+    els.currentWord.textContent = "";
+    els.foundCount.textContent = "0/0";
+    els.timer.textContent = "00:00";
+    els.newPuzzleBtn.querySelector("span:last-child").textContent = "Start";
+    updateStatsUI();
+    updateHintButton();
+    setMessage("Press Start to begin");
+  }
+
   function renderWheel() {
     els.wheel.querySelectorAll(".letter-tile").forEach((tile) => tile.remove());
+    els.newPuzzleBtn.querySelector("span:last-child").textContent = "New";
     state.puzzle.letters.forEach((letter, index) => {
       const tile = document.createElement("button");
       tile.type = "button";
@@ -684,10 +711,17 @@
   }
 
   function submitSelection() {
+    if (!state.puzzle) return;
     const word = selectedWord();
     if (!word) return;
     if (word.length < 3) {
       setMessage("Words need at least 3 letters", "bad");
+      markInvalid();
+      return;
+    }
+
+    if (state.found.has(word) || state.bonusFound.has(word)) {
+      setMessage(`${word.toUpperCase()} is already found`, "bad");
       markInvalid();
       return;
     }
@@ -697,6 +731,7 @@
       state.stats.wordsFound += 1;
       saveStats();
       setMessage(`Found ${word.toUpperCase()}`, "good");
+      playGuessSound(word);
       renderAnswers();
       flashAnswer(word);
       clearSelection();
@@ -704,7 +739,7 @@
       return;
     }
 
-    if (state.puzzle.validWords.includes(word) && !state.bonusFound.has(word)) {
+    if (state.puzzle.validWords.includes(word)) {
       state.bonusFound.add(word);
       state.stats.wordsFound += 1;
       saveStats();
@@ -720,11 +755,7 @@
       return;
     }
 
-    if (state.found.has(word) || state.bonusFound.has(word)) {
-      setMessage(`${word.toUpperCase()} is already found`, "bad");
-    } else {
-      setMessage(`${word.toUpperCase()} is not in this puzzle`, "bad");
-    }
+    setMessage(`${word.toUpperCase()} is not in this puzzle`, "bad");
     markInvalid();
   }
 
@@ -761,6 +792,7 @@
   }
 
   function revealHint() {
+    if (!state.puzzle) return;
     if (state.hintCredits <= 0) {
       setMessage("Find 3 bonus words to earn a hint", "bad");
       return;
@@ -794,6 +826,7 @@
   }
 
   function revealAll() {
+    if (!state.puzzle) return;
     if (state.revealed) return;
     state.revealed = true;
     clearInterval(state.timerId);
@@ -802,6 +835,7 @@
   }
 
   function onTileClick(event) {
+    if (!state.puzzle) return;
     const tile = event.target.closest(".letter-tile");
     if (!tile) return;
     addTile(tile);
@@ -814,6 +848,23 @@
     clearSelection();
   }
 
+  function startBackgroundAudio() {
+    if (!els.bgAudio) return;
+    els.bgAudio.volume = 0.35;
+    els.bgAudio.play().catch(() => {});
+  }
+
+  function playGuessSound(word) {
+    const longestLength = Math.max(...state.puzzle.solutions.map((solution) => solution.length));
+    playSound(word.length === longestLength ? els.longestAudio : els.correctAudio);
+  }
+
+  function playSound(audio) {
+    if (!audio) return;
+    audio.currentTime = 0;
+    audio.play().catch(() => {});
+  }
+
   els.wheel.addEventListener("click", onTileClick);
   els.hintBtn.addEventListener("click", revealHint);
   els.shuffleBtn.addEventListener("click", shuffleLetters);
@@ -821,10 +872,12 @@
   els.clearBtn.addEventListener("click", clearSelection);
   els.submitBtn.addEventListener("click", submitSelection);
   els.giveUpBtn.addEventListener("click", revealAll);
+  window.addEventListener("pointerdown", startBackgroundAudio, { once: true });
+  window.addEventListener("keydown", startBackgroundAudio, { once: true });
 
   if (!WORDS.length) {
     setMessage("Word list failed to load.", "bad");
     return;
   }
-  startPuzzle();
+  resetToIdle();
 })();
