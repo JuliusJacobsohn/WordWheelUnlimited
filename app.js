@@ -28,7 +28,9 @@
   const PUZZLE_CONFIG = Object.freeze({
     minSolutions: 8,
     maxSolutions: 15,
-    targetSolutions: 12
+    targetSolutions: 12,
+    letterLengths: [4, 5, 6, 7, 8],
+    letterLengthWeights: [1, 3, 8, 4, 2]
   });
 
   const LETTER_QUALITY = Object.freeze({
@@ -52,6 +54,7 @@
 
   const WORD_DETAILS = WORDS.map((word, rank) => makeWordDetails(word, rank));
   const SEED_CANDIDATES = makeSeedCandidates();
+  const SEED_CANDIDATES_BY_LENGTH = groupCandidatesByLength(SEED_CANDIDATES);
 
   function loadStats() {
     try {
@@ -108,6 +111,14 @@
     return candidates;
   }
 
+  function groupCandidatesByLength(candidates) {
+    return candidates.reduce((groups, candidate) => {
+      if (!groups[candidate.length]) groups[candidate.length] = [];
+      groups[candidate.length].push(candidate);
+      return groups;
+    }, {});
+  }
+
   function canFormDetails(wordDetail, candidate) {
     if ((wordDetail.mask & ~candidate.mask) !== 0) return false;
     for (let index = 0; index < 26; index += 1) {
@@ -126,29 +137,30 @@
   }
 
   function pickLength() {
-    const lengths = [4, 5, 6, 7, 8];
-    const weights = [1, 2, 4, 5, 4];
+    const lengths = PUZZLE_CONFIG.letterLengths;
+    const weights = PUZZLE_CONFIG.letterLengthWeights;
     const roll = Math.random() * weights.reduce((sum, weight) => sum + weight, 0);
     let running = 0;
     for (let index = 0; index < lengths.length; index += 1) {
       running += weights[index];
       if (roll <= running) return lengths[index];
     }
-    return 7;
+    return 6;
   }
 
   function generatePuzzle() {
     let best = null;
     let bestScore = Number.POSITIVE_INFINITY;
+    const targetLength = pickLength();
 
     for (let attempt = 0; attempt < 1600; attempt += 1) {
-      const length = pickLength();
-      const sameLength = SEED_CANDIDATES.filter((candidate) => candidate.length === length);
+      const length = attempt < 900 ? targetLength : pickLength();
+      const sameLength = SEED_CANDIDATES_BY_LENGTH[length] || [];
       const candidate = sameLength[Math.floor(Math.random() * sameLength.length)];
       if (!candidate) continue;
 
       const evaluation = evaluateCandidate(candidate);
-      if (evaluation.score < bestScore) {
+      if (evaluation.layout && validateGridIntegrity(evaluation.layout) && evaluation.score < bestScore) {
         bestScore = evaluation.score;
         best = {
           letters: shuffle(candidate.letters),
@@ -159,7 +171,7 @@
         };
       }
 
-      if (evaluation.accepted && evaluation.score <= 8) {
+      if (evaluation.accepted && (length === targetLength || evaluation.score <= 8)) {
         return {
           letters: shuffle(candidate.letters),
           solutions: evaluation.solutions,
@@ -179,13 +191,12 @@
     const solutionDetails = WORD_DETAILS.filter(
       (detail) => detail.length <= candidate.length && canFormDetails(detail, candidate)
     );
-    const solutions = solutionDetails
-      .map((detail) => detail.word)
-      .sort((a, b) => a.length - b.length || a.localeCompare(b));
+    const puzzleGrid = buildPuzzleGrid(solutionDetails, candidate);
+    const solutions = puzzleGrid.solutions;
     const total = solutions.length;
     const lengthCounts = new Map();
     let rankTotal = 0;
-    for (const detail of solutionDetails) {
+    for (const detail of puzzleGrid.details) {
       lengthCounts.set(detail.length, (lengthCounts.get(detail.length) || 0) + 1);
       rankTotal += detail.rank;
     }
@@ -202,12 +213,14 @@
     let layout = null;
     let layoutPenalty = 60;
     if (total >= PUZZLE_CONFIG.minSolutions && total <= PUZZLE_CONFIG.maxSolutions) {
-      layout = buildWordGrid(solutions);
+      layout = puzzleGrid.layout;
+      const isCleanGrid = validateGridIntegrity(layout);
       const placedShare = layout.placements.length / total;
       layoutPenalty =
         (1 - placedShare) * 120 +
         Math.max(0, total * 0.55 - layout.overlaps) * 2.6 +
-        layout.area * 0.03;
+        layout.area * 0.03 +
+        (isCleanGrid ? 0 : 200);
     }
 
     const score =
@@ -228,11 +241,113 @@
         lengthCounts.size >= quality.minGroups &&
         fullLengthCount > 0 &&
         layout &&
-        layout.placements.length === total,
+        layout.placements.length === total &&
+        validateGridIntegrity(layout),
       score,
       solutions,
       layout
     };
+  }
+
+  function buildPuzzleGrid(solutionDetails, candidate) {
+    const sortedDetails = [...solutionDetails].sort(
+      (a, b) => a.length - b.length || a.word.localeCompare(b.word)
+    );
+    if (sortedDetails.length <= PUZZLE_CONFIG.maxSolutions) {
+      const solutions = sortedDetails.map((detail) => detail.word);
+      return {
+        details: sortedDetails,
+        solutions,
+        layout: buildWordGrid(solutions)
+      };
+    }
+
+    return buildSubsetGrid(solutionDetails, candidate);
+  }
+
+  function buildSubsetGrid(solutionDetails, candidate) {
+    let best = null;
+    const pool = [...solutionDetails].sort((a, b) => a.rank - b.rank);
+    const fullLength = pool.filter((detail) => detail.length === candidate.length);
+    const longCommon = [...pool].sort((a, b) => b.length - a.length || a.rank - b.rank);
+    const starters = uniqueDetails([...fullLength.slice(0, 8), ...longCommon.slice(0, 8)]);
+
+    for (let attempt = 0; attempt < 28; attempt += 1) {
+      const starter = starters[attempt % starters.length] || pool[0];
+      if (!starter) break;
+
+      const layout = createEmptyLayout();
+      placeFirstWord(layout, starter.word, attempt % 2 === 0 ? "V" : "H");
+      const selected = [starter];
+      const used = new Set([starter.word]);
+
+      while (selected.length < PUZZLE_CONFIG.targetSolutions) {
+        const placement = findBestSubsetPlacement(layout, pool, used);
+        if (!placement) break;
+        placeWord(layout, placement.detail.word, placement.x, placement.y, placement.dir);
+        selected.push(placement.detail);
+        used.add(placement.detail.word);
+      }
+
+      finishLayout(layout);
+      if (!validateGridIntegrity(layout)) continue;
+      const candidateResult = {
+        details: selected.sort((a, b) => a.length - b.length || a.word.localeCompare(b.word)),
+        layout
+      };
+      if (!best || compareSubsetResults(candidateResult, best) > 0) best = candidateResult;
+    }
+
+    if (!best) {
+      const details = pool.slice(0, PUZZLE_CONFIG.maxSolutions);
+      return {
+        details,
+        solutions: details.map((detail) => detail.word).sort((a, b) => a.length - b.length || a.localeCompare(b)),
+        layout: buildWordGrid(details.map((detail) => detail.word))
+      };
+    }
+
+    return {
+      details: best.details,
+      solutions: best.details.map((detail) => detail.word),
+      layout: best.layout
+    };
+  }
+
+  function uniqueDetails(details) {
+    const seen = new Set();
+    return details.filter((detail) => {
+      if (seen.has(detail.word)) return false;
+      seen.add(detail.word);
+      return true;
+    });
+  }
+
+  function findBestSubsetPlacement(layout, pool, used) {
+    let best = null;
+    for (const detail of pool) {
+      if (used.has(detail.word)) continue;
+      const placement = findBestPlacement(layout, detail.word);
+      if (!placement) continue;
+      const score =
+        placement.score +
+        detail.length * 2.8 -
+        (detail.length === 3 ? 5 : 0) -
+        detail.rank / 700;
+      if (!best || score > best.score) {
+        best = { ...placement, detail, score };
+      }
+    }
+    return best;
+  }
+
+  function compareSubsetResults(a, b) {
+    if (a.details.length !== b.details.length) return a.details.length - b.details.length;
+    const aDistance = Math.abs(a.details.length - PUZZLE_CONFIG.targetSolutions);
+    const bDistance = Math.abs(b.details.length - PUZZLE_CONFIG.targetSolutions);
+    if (aDistance !== bDistance) return bDistance - aDistance;
+    if (a.layout.overlaps !== b.layout.overlaps) return a.layout.overlaps - b.layout.overlaps;
+    return b.layout.area - a.layout.area;
   }
 
   function buildWordGrid(words) {
@@ -307,6 +422,7 @@
 
   function validatePlacement(layout, word, x, y, dir) {
     const delta = directionDelta(dir);
+    const side = sideDelta(dir);
     let overlaps = 0;
     const before = layout.cells.get(`${x - delta.dx},${y - delta.dy}`);
     const after = layout.cells.get(`${x + word.length * delta.dx},${y + word.length * delta.dy}`);
@@ -315,11 +431,21 @@
     for (let index = 0; index < word.length; index += 1) {
       const key = `${x + index * delta.dx},${y + index * delta.dy}`;
       const cell = layout.cells.get(key);
-      if (!cell) continue;
-      if (cell.letter !== word[index] || cell.dirs.has(dir)) {
+      if (cell) {
+        if (cell.letter !== word[index] || cell.dirs.has(dir)) {
+          return { valid: false, overlaps: 0 };
+        }
+        overlaps += 1;
+        continue;
+      }
+
+      const cellX = x + index * delta.dx;
+      const cellY = y + index * delta.dy;
+      const firstSide = layout.cells.get(`${cellX + side.dx},${cellY + side.dy}`);
+      const secondSide = layout.cells.get(`${cellX - side.dx},${cellY - side.dy}`);
+      if (firstSide || secondSide) {
         return { valid: false, overlaps: 0 };
       }
-      overlaps += 1;
     }
     return { valid: overlaps > 0, overlaps };
   }
@@ -341,6 +467,12 @@
       cell.words.add(word);
       cell.dirs.add(dir);
       keys.push(key);
+      layout.bounds = {
+        minX: Math.min(layout.bounds.minX, cellX),
+        minY: Math.min(layout.bounds.minY, cellY),
+        maxX: Math.max(layout.bounds.maxX, cellX),
+        maxY: Math.max(layout.bounds.maxY, cellY)
+      };
     }
     const placement = { word, x, y, dir, keys };
     layout.placements.push(placement);
@@ -349,6 +481,46 @@
 
   function directionDelta(dir) {
     return dir === "H" ? { dx: 1, dy: 0 } : { dx: 0, dy: 1 };
+  }
+
+  function sideDelta(dir) {
+    return dir === "H" ? { dx: 0, dy: 1 } : { dx: 1, dy: 0 };
+  }
+
+  function validateGridIntegrity(layout) {
+    if (!layout || !layout.cells.size) return false;
+    const intended = new Set(
+      layout.placements.map((placement) => `${placement.dir}:${placement.keys.join("|")}`)
+    );
+    const sequences = [
+      ...collectGridSequences(layout, "H"),
+      ...collectGridSequences(layout, "V")
+    ];
+    return sequences.every((sequence) => intended.has(sequence));
+  }
+
+  function collectGridSequences(layout, dir) {
+    const sequences = [];
+    const delta = directionDelta(dir);
+    const bounds = layout.bounds;
+    for (let y = bounds.minY; y <= bounds.maxY; y += 1) {
+      for (let x = bounds.minX; x <= bounds.maxX; x += 1) {
+        if (!layout.cells.has(`${x},${y}`)) continue;
+        const previous = `${x - delta.dx},${y - delta.dy}`;
+        if (layout.cells.has(previous)) continue;
+
+        const keys = [];
+        let nextX = x;
+        let nextY = y;
+        while (layout.cells.has(`${nextX},${nextY}`)) {
+          keys.push(`${nextX},${nextY}`);
+          nextX += delta.dx;
+          nextY += delta.dy;
+        }
+        if (keys.length > 1) sequences.push(`${dir}:${keys.join("|")}`);
+      }
+    }
+    return sequences;
   }
 
   function boundsWithWord(bounds, word, x, y, dir) {
