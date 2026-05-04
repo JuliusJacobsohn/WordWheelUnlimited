@@ -17,6 +17,7 @@
     puzzlesDone: document.getElementById("puzzlesDone"),
     bestTime: document.getElementById("bestTime"),
     hintBtn: document.getElementById("hintBtn"),
+    hintLabel: document.getElementById("hintLabel"),
     shuffleBtn: document.getElementById("shuffleBtn"),
     newPuzzleBtn: document.getElementById("newPuzzleBtn"),
     clearBtn: document.getElementById("clearBtn"),
@@ -44,6 +45,8 @@
   const state = {
     puzzle: null,
     found: new Set(),
+    bonusFound: new Set(),
+    hintCredits: 0,
     hints: new Set(),
     selected: [],
     startedAt: 0,
@@ -165,6 +168,7 @@
         best = {
           letters: shuffle(candidate.letters),
           solutions: evaluation.solutions,
+          validWords: evaluation.validWords,
           layout: evaluation.layout,
           seed: candidate.seed,
           score: evaluation.score
@@ -175,6 +179,7 @@
         return {
           letters: shuffle(candidate.letters),
           solutions: evaluation.solutions,
+          validWords: evaluation.validWords,
           layout: evaluation.layout,
           seed: candidate.seed,
           score: evaluation.score
@@ -245,6 +250,7 @@
         validateGridIntegrity(layout),
       score,
       solutions,
+      validWords: solutionDetails.map((detail) => detail.word),
       layout
     };
   }
@@ -555,6 +561,8 @@
   function startPuzzle() {
     state.puzzle = generatePuzzle();
     state.found = new Set();
+    state.bonusFound = new Set();
+    state.hintCredits = 0;
     state.hints = new Set();
     state.selected = [];
     state.startedAt = Date.now();
@@ -564,6 +572,7 @@
     renderWheel();
     renderAnswers();
     updateStatsUI();
+    updateHintButton();
     updateTimer();
     setMessage("Tap letters, then press Enter");
   }
@@ -695,7 +704,23 @@
       return;
     }
 
-    if (state.found.has(word)) {
+    if (state.puzzle.validWords.includes(word) && !state.bonusFound.has(word)) {
+      state.bonusFound.add(word);
+      state.stats.wordsFound += 1;
+      saveStats();
+      const bonusProgress = state.bonusFound.size % 3;
+      if (bonusProgress === 0) {
+        state.hintCredits += 1;
+        setMessage(`Bonus word ${word.toUpperCase()}. Hint earned`, "good");
+      } else {
+        setMessage(`Bonus word ${word.toUpperCase()} (${bonusProgress}/3 to hint)`, "good");
+      }
+      updateHintButton();
+      clearSelection();
+      return;
+    }
+
+    if (state.found.has(word) || state.bonusFound.has(word)) {
       setMessage(`${word.toUpperCase()} is already found`, "bad");
     } else {
       setMessage(`${word.toUpperCase()} is not in this puzzle`, "bad");
@@ -736,6 +761,11 @@
   }
 
   function revealHint() {
+    if (state.hintCredits <= 0) {
+      setMessage("Find 3 bonus words to earn a hint", "bad");
+      return;
+    }
+
     const available = [...state.puzzle.layout.cells.entries()].filter(([key, cell]) => {
       if (state.hints.has(key)) return false;
       const words = [...cell.words];
@@ -750,10 +780,17 @@
 
     const [key] = available[Math.floor(Math.random() * available.length)];
     state.hints.add(key);
+    state.hintCredits -= 1;
     state.stats.hintsUsed += 1;
     saveStats();
     renderAnswers();
+    updateHintButton();
     setMessage("Hint placed in the grid", "good");
+  }
+
+  function updateHintButton() {
+    els.hintLabel.textContent = `Hint ${state.hintCredits}`;
+    els.hintBtn.disabled = state.hintCredits <= 0;
   }
 
   function revealAll() {
