@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Unlimited Word Wheel</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">Unlimited</p>
+          <h1>Word Wheel</h1>
+        </div>
+        <section class="stats-strip" aria-label="Game statistics">
+          <div>
+            <span id="timer">00:00</span>
+            <small>Time</small>
+          </div>
+          <div>
+            <span id="foundCount">0/0</span>
+            <small>Words</small>
+          </div>
+          <div>
+            <span id="puzzlesDone">0</span>
+            <small>Done</small>
+          </div>
+          <div>
+            <span id="bestTime">--:--</span>
+            <small>Best</small>
+          </div>
+        </section>
+      </header>
+
+      <section class="game-board" aria-label="Word wheel puzzle">
+        <div class="play-panel">
+          <div class="word-display" aria-live="polite">
+            <div class="selection-row">
+              <span id="currentWord" class="current-word"></span>
+              <button id="clearBtn" class="small-btn" type="button">Clear</button>
+              <button id="submitBtn" class="small-btn primary" type="button">Enter</button>
+            </div>
+            <span id="message" class="message">Tap letters, then press Enter</span>
+          </div>
+
+          <div class="controls" aria-label="Puzzle controls">
+            <button id="hintBtn" class="control-btn" type="button" title="Reveal one letter in the answer list">
+              <span aria-hidden="true">?</span>
+              <span>Hint</span>
+            </button>
+            <button id="shuffleBtn" class="icon-btn" type="button" title="Shuffle letters" aria-label="Shuffle letters">
+              <span aria-hidden="true">S</span>
+            </button>
+            <button id="newPuzzleBtn" class="control-btn" type="button" title="Start a new puzzle">
+              <span aria-hidden="true">+</span>
+              <span>New</span>
+            </button>
+          </div>
+
+          <div id="wheel" class="wheel" aria-label="Letter wheel"></div>
+        </div>
+
+        <aside class="answers-panel" aria-label="Answers">
+          <div class="answers-head">
+            <h2>Answers</h2>
+            <button id="giveUpBtn" class="text-btn" type="button">Reveal</button>
+          </div>
+          <div id="answers" class="answers"></div>
+        </aside>
+      </section>
+    </main>
+
+    <script src="words.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
